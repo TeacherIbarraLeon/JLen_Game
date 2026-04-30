@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Pro Dunker Hoops</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@700&display=swap');
+
+        body {
+            margin: 0;
+            background: #05050a;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            font-family: 'Orbitron', sans-serif;
+            color: white;
+            overflow: hidden;
+        }
+
+        #game-wrap {
+            position: relative;
+            border: 4px solid #00d2ff;
+            border-radius: 8px;
+            box-shadow: 0 0 20px rgba(0, 210, 255, 0.3);
+        }
+
+        canvas {
+            display: block;
+            background: #0a0a12;
+        }
+
+        .hud {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            font-size: 20px;
+            text-shadow: 0 0 10px #00d2ff;
+        }
+
+        #msg {
+            position: absolute;
+            width: 100%;
+            top: 30%;
+            text-align: center;
+            font-size: 60px;
+            font-style: italic;
+            pointer-events: none;
+            opacity: 0;
+            transition: 0.1s;
+            transform: scale(0.5);
+        }
+
+        .controls-hint {
+            margin-top: 15px;
+            color: #555;
+            font-size: 12px;
+            text-align: center;
+            line-height: 1.6;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="game-wrap">
+        <div class="hud">SCORE: <span id="score">0</span></div>
+        <div id="msg">SLAM DUNK!</div>
+        <canvas id="gameCanvas" width="850" height="500"></canvas>
+    </div>
+
+    <div class="controls-hint">
+        WASD / ARROWS to Move & Jump<br>
+        <b>DUNK:</b> Jump while moving toward the hoop!<br>
+        CLICK & DRAG to Aim " RELEASE to Shoot
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreEl = document.getElementById('score');
+        const msg = document.getElementById('msg');
+
+        const GRAVITY = 0.45;
+        const PLAYER_SPEED = 6;
+        const JUMP_FORCE = -14;
+
+        let score = 0;
+        let mouseX = 0, mouseY = 0;
+        let isAiming = false;
+        let keys = {};
+        let screenShake = 0;
+
+        const player = {
+            x: 100, y: 390, w: 35, h: 80,
+            vy: 0, isGrounded: true,
+            isDunking: false
+        };
+
+        const hoop = { x: 750, y: 200, r: 40 };
+        const backboard = { x: 795, y: 100, w: 10, h: 140 };
+        
+        let ball = {
+            x: 0, y: 0, vx: 0, vy: 0, r: 13,
+            active: false
+        };
+
+        window.addEventListener('keydown', e => keys[e.code] = true);
+        window.addEventListener('keyup', e => keys[e.code] = false);
+        canvas.addEventListener('mousedown', () => { if(!ball.active) isAiming = true; });
+        window.addEventListener('mouseup', release);
+        window.addEventListener('mousemove', e => {
+            const rect = canvas.getBoundingClientRect();
+            mouseX = e.clientX - rect.left;
+            mouseY = e.clientY - rect.top;
+        });
+
+        function release() {
+            if (!isAiming) return;
+            isAiming = false;
+            const dx = mouseX - ball.x;
+            const dy = mouseY - ball.y;
+            ball.vx = Math.max(5, Math.min(dx * 0.1, 20));
+            ball.vy = Math.max(-25, Math.min(dy * 0.1, -5));
+            ball.active = true;
+        }
+
+        function update() {
+            // Movement
+            if (keys['ArrowLeft'] || keys['KeyA']) player.x -= PLAYER_SPEED;
+            if (keys['ArrowRight'] || keys['KeyD']) player.x += PLAYER_SPEED;
+            
+            // Jump
+            if ((keys['ArrowUp'] || keys['KeyW'] || keys['Space']) && player.isGrounded) {
+                player.vy = JUMP_FORCE;
+                player.isGrounded = false;
+            }
+
+            // Gravity
+            player.vy += GRAVITY;
+            player.y += player.vy;
+
+            // Ground Collision
+            if (player.y > 390) {
+                player.y = 390;
+                player.vy = 0;
+                player.isGrounded = true;
+                player.isDunking = false;
+            }
+
+            // Dunk Detection
+            const distToHoop = Math.hypot(player.x - hoop.x, player.y - hoop.y);
+            if (!player.isGrounded && distToHoop < 80 && !ball.active) {
+                triggerDunk();
+            }
+
+            // Boundary
+            player.x = Math.max(0, Math.min(player.x, canvas.width - player.w));
+
+            // Ball Physics
+            if (ball.active) {
+                ball.vy += GRAVITY;
+                ball.x += ball.vx;
+                ball.y += ball.vy;
+
+                // Backboard
+                if (ball.x + ball.r > backboard.x && ball.y > backboard.y && ball.y < backboard.y + backboard.h) {
+                    ball.vx *= -0.5;
+                    ball.x = backboard.x - ball.r;
+                }
+
+                // Scoring
+                if (ball.vy > 0 && Math.abs(ball.x - hoop.x) < hoop.r && Math.abs(ball.y - hoop.y) < 15) {
+                    handleScore("SWISH!", 1);
+                }
+
+                if (ball.y > canvas.height + 50 || ball.x > canvas.width + 50 || ball.x < -50) {
+                    ball.active = false;
+                }
+            } else {
+                ball.x = player.x + player.w + 5;
+                ball.y = player.y + 15;
+            }
+
+            if (screenShake > 0) screenShake--;
+        }
+
+        function triggerDunk() {
+            if (player.isDunking) return;
+            player.isDunking = true;
+            player.vy = 10; // Slam down
+            ball.active = true;
+            ball.vx = 2;
+            ball.vy = 15;
+            ball.x = hoop.x;
+            ball.y = hoop.y - 20;
+            
+            handleScore("SLAM DUNK!", 2);
+            screenShake = 10;
+        }
+
+        function handleScore(text, pts) {
+            score += pts;
+            scoreEl.innerText = score;
+            showMsg(text);
+            if(pts > 1) ball.active = false; // Reset faster on dunk
+        }
+
+        function showMsg(txt) {
+            msg.innerText = txt;
+            msg.style.opacity = 1;
+            msg.style.transform = "scale(1.2)";
+            setTimeout(() => {
+                msg.style.opacity = 0;
+                msg.style.transform = "scale(0.5)";
+            }, 800);
+        }
+
+        function draw() {
+            ctx.save();
+            if (screenShake > 0) {
+                ctx.translate(Math.random() * 5 - 2.5, Math.random() * 5 - 2.5);
+            }
+            
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // Court
+            ctx.fillStyle = "#111";
+            ctx.fillRect(0, 470, canvas.width, 30);
+            ctx.strokeStyle = "#333";
+            ctx.strokeRect(0, 470, canvas.width, 30);
+
+            // Backboard & Rim
+            ctx.fillStyle = "rgba(255,255,255,0.05)";
+            ctx.fillRect(backboard.x, backboard.y, backboard.w, backboard.h);
+            ctx.strokeStyle = "#fff";
+            ctx.strokeRect(backboard.x, backboard.y, backboard.w, backboard.h);
+            
+            ctx.strokeStyle = "#ff4500";
+            ctx.lineWidth = 6;
+            ctx.strokeRect(hoop.x - hoop.r, hoop.y, hoop.r * 2, 2);
+
+            // Player
+            ctx.fillStyle = player.isDunking ? "#ff0055" : "#00d2ff";
+            ctx.fillRect(player.x, player.y, player.w, player.h);
+            ctx.beginPath();
+            ctx.arc(player.x + player.w/2, player.y - 15, 15, 0, Math.PI*2);
+            ctx.fill();
+
+            // Aiming Trajectory
+            if (isAiming) {
+                let tx = ball.x, ty = ball.y, tvx = (mouseX - ball.x) * 0.1, tvy = (mouseY - ball.y) * 0.1;
+                tvx = Math.max(5, Math.min(tvx, 20));
+                tvy = Math.max(-25, Math.min(tvy, -5));
+                ctx.beginPath();
+                ctx.setLineDash([5, 5]);
+                ctx.strokeStyle = "rgba(255,255,255,0.2)";
+                for (let i = 0; i < 20; i++) {
+                    tvy += GRAVITY; tx += tvx; ty += tvy;
+                    ctx.lineTo(tx, ty);
+                }
+                ctx.stroke();
+                ctx.setLineDash([]);
+            }
+
+            // Ball
+            ctx.fillStyle = "#e67e22";
+            ctx.beginPath();
+            ctx.arc(ball.x, ball.y, ball.r, 0, Math.PI*2);
+            ctx.fill();
+            
+            ctx.restore();
+        }
+
+        function loop() {
+            update();
+            draw();
+            requestAnimationFrame(loop);
+        }
+
+        loop();
+    </script>
+</body>
+</html>
